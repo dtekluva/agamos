@@ -1,54 +1,52 @@
+import logging
+
 import requests
 from django.conf import settings
 from django.core.mail.backends.base import BaseEmailBackend
 
+log = logging.getLogger(__name__)
 
-class MailgunEmailBackend(BaseEmailBackend):
-    """Send mail through Mailgun's HTTP API using MAILGUN_KEY + MAILGUN_DOMAIN.
+API_URL = "https://api.resend.com/emails"
 
-    We use the HTTP API (not SMTP) because that's what the provided API key is for.
+
+class ResendEmailBackend(BaseEmailBackend):
+    """Send mail through Resend's HTTP API (POST /emails) using RESEND_API_KEY.
+
     Works with Django's normal send_mail / EmailMultiAlternatives, so existing
-    callers keep working and HTML alternatives are forwarded as Mailgun `html`.
+    callers keep working and HTML alternatives are forwarded as Resend `html`.
+    The key can only send from mg.agamos.events.
     """
 
     def send_messages(self, email_messages):
-        if not email_messages:
-            return 0
-        api_key = getattr(settings, "MAILGUN_API_KEY", "")
-        domain = getattr(settings, "MAILGUN_DOMAIN", "")
-        base = getattr(settings, "MAILGUN_API_BASE", "https://api.mailgun.net/v3")
-        if not (api_key and domain):
-            if not self.fail_silently:
-                raise RuntimeError("Mailgun not configured (MAILGUN_KEY / MAILGUN_DOMAIN).")
-            return 0
-
         sent = 0
-        for message in email_messages:
-            data = {
+        for message in email_messages or []:
+            body = {
                 "from": message.from_email,
                 "to": list(message.to),
                 "subject": message.subject,
                 "text": message.body,
             }
             if message.cc:
-                data["cc"] = list(message.cc)
+                body["cc"] = list(message.cc)
             if message.bcc:
-                data["bcc"] = list(message.bcc)
+                body["bcc"] = list(message.bcc)
             if message.reply_to:
-                data["h:Reply-To"] = ", ".join(message.reply_to)
+                body["reply_to"] = list(message.reply_to)
             for content, mimetype in getattr(message, "alternatives", []) or []:
                 if mimetype == "text/html":
-                    data["html"] = content
+                    body["html"] = content
             try:
                 resp = requests.post(
-                    f"{base}/{domain}/messages",
-                    auth=("api", api_key),
-                    data=data,
+                    API_URL,
+                    json=body,
+                    headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}"},
                     timeout=15,
                 )
                 resp.raise_for_status()
                 sent += 1
-            except Exception:
+            except requests.RequestException as e:
+                detail = getattr(getattr(e, "response", None), "text", "")[:300]
+                log.warning("resend send to %s failed: %s %s", message.to, e, detail)
                 if not self.fail_silently:
                     raise
         return sent

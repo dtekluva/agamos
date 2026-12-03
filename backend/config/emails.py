@@ -2,7 +2,7 @@
 
 Every sender here is best-effort: it must never raise into the request/payment
 path, so failures are caught and logged. Sending goes through Django's mail
-framework, which routes to the Mailgun backend when MAILGUN_KEY is configured.
+framework, which routes to the Resend backend when RESEND_API_KEY is configured.
 """
 import logging
 
